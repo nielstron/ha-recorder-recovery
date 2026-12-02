@@ -1,0 +1,14 @@
+{
+  "domain": "recorder_salvage",
+  "name": "Recorder Salvage",
+  "codeowners": ["@nielstron"],
+  "config_flow": true,
+  "dependencies": ["recorder", "repairs"],
+  "documentation": "https://github.com/nielstron/ha-recorder-salvage",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/nielstron/ha-recorder-salvage/issues",
+  "requirements": ["sqlite-recover==0.1.0"],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

@@ -1,0 +1,305 @@
+"""Keeps the daily snapshot and drives a salvage after the recorder moved its database away."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, time
+import logging
+from pathlib import Path
+import shutil
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_time_change,
+    async_track_time_interval,
+)
+from homeassistant.helpers.recorder import get_instance
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import salvage
+from .const import (
+    CONF_SNAPSHOT_DIR,
+    CONF_SNAPSHOT_TIME,
+    DETECTED,
+    DOMAIN,
+    FIRST_SNAPSHOT_DELAY,
+    ISSUE_CLEANUP,
+    ISSUE_SALVAGE,
+    ISSUE_SNAPSHOT_CORRUPT,
+    PREPARED,
+    SCAN_INTERVAL,
+    SNAPSHOT_NAME,
+    SWAPPED,
+    WORK_DIR,
+)
+
+_LOGGER = logging.getLogger(__name__)
+STORAGE_VERSION = 1
+
+
+def local_time(moved: str) -> str:
+    """Show the move time of a corrupt database in the user's time zone."""
+    return dt_util.as_local(salvage.moved_at(moved)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class SalvageManager:
+    """State machine: normal -> detected -> prepared -> swapped -> (cleanup) normal.
+
+    Stored data:
+      snapshot_taken: start time of the current snapshot (ISO) or None
+      ignored: move times of corrupt databases the user chose not to salvage
+      incident: None or {moved, frozen_snapshot, status, summary, aside}
+    """
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, db: Path) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.db = db
+        self.snapshot_dir = Path(entry.options[CONF_SNAPSHOT_DIR])
+        self.snapshot = self.snapshot_dir / SNAPSHOT_NAME
+        # Same file system as the database, so the final swap is a rename.
+        self.work = Path(hass.config.path(".cache", WORK_DIR))
+        self.store: Store[dict] = Store(hass, STORAGE_VERSION, DOMAIN)
+        self.data: dict = {}
+        self.lock = asyncio.Lock()
+
+    @property
+    def incident(self) -> dict | None:
+        return self.data["incident"]
+
+    async def async_start(self) -> None:
+        self.data = await self.store.async_load() or {
+            "snapshot_taken": None,
+            "ignored": [],
+            "incident": None,
+        }
+        if self.incident and self.incident["status"] == PREPARED:
+            _LOGGER.warning(
+                "The salvaged database was not swapped in at the last shutdown; prepare it again"
+            )
+            self.incident["status"] = DETECTED
+            await self.store.async_save(self.data)
+        self._async_update_issues()
+        await self.async_scan()
+
+        entry = self.entry
+        entry.async_on_unload(
+            async_track_time_interval(self.hass, self._async_scan_tick, SCAN_INTERVAL)
+        )
+        at = time.fromisoformat(entry.options[CONF_SNAPSHOT_TIME])
+        entry.async_on_unload(
+            async_track_time_change(
+                self.hass,
+                self._async_snapshot_tick,
+                hour=at.hour,
+                minute=at.minute,
+                second=at.second,
+            )
+        )
+        entry.async_on_unload(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_on_close)
+        )
+        if self.data["snapshot_taken"] is None:
+            entry.async_on_unload(async_at_started(self.hass, self._async_schedule_first))
+
+    @callback
+    def _async_schedule_first(self, hass: HomeAssistant) -> None:
+        self.entry.async_on_unload(
+            async_call_later(hass, FIRST_SNAPSHOT_DELAY, self._async_snapshot_tick)
+        )
+
+    async def _async_scan_tick(self, _now: datetime) -> None:
+        await self.async_scan()
+
+    async def _async_snapshot_tick(self, _now: datetime) -> None:
+        await self.async_snapshot()
+
+    async def async_scan(self) -> None:
+        """Open an incident when the recorder has moved a corrupt database away."""
+        async with self.lock:
+            if self.incident:
+                return
+            found = await self.hass.async_add_executor_job(
+                salvage.find_corrupt_databases, self.db
+            )
+            new = sorted(m for m in found if m not in self.data["ignored"])
+            if not new:
+                return
+            moved = new[-1]
+            # Older sets than the newest one predate the last good database; leave those to
+            # the recorder's own repair issue.
+            self.data["ignored"].extend(new[:-1])
+            frozen = None
+            taken = self.data["snapshot_taken"]
+            if (
+                taken
+                and self.snapshot.exists()
+                and datetime.fromisoformat(taken) < salvage.moved_at(moved)
+            ):
+                stamp = salvage.moved_at(moved).strftime("%Y%m%dT%H%M%SZ")
+                frozen = self.snapshot_dir / f"snapshot-before-{stamp}.db"
+                await self.hass.async_add_executor_job(self.snapshot.rename, frozen)
+                self.data["snapshot_taken"] = None
+            _LOGGER.error(
+                "The recorder moved a corrupt database away at %s; kept snapshot: %s",
+                moved,
+                frozen,
+            )
+            self.data["incident"] = {
+                "moved": moved,
+                "frozen_snapshot": frozen and str(frozen),
+                "status": DETECTED,
+                "summary": None,
+                "aside": [],
+            }
+            await self.store.async_save(self.data)
+            self._async_update_issues()
+
+    async def async_snapshot(self) -> None:
+        """Replace the snapshot with a fresh, integrity-checked copy of the live database."""
+        await self.async_scan()
+        async with self.lock:
+            if self.incident and self.incident["status"] != SWAPPED:
+                return
+            started = dt_util.utcnow()
+            ok = await self.hass.async_add_executor_job(
+                salvage.take_snapshot, self.db, self.snapshot
+            )
+            _LOGGER.info(
+                "Snapshot of %s %s in %s",
+                self.db,
+                "taken" if ok else "FAILED the integrity check",
+                dt_util.utcnow() - started,
+            )
+            if ok:
+                self.data["snapshot_taken"] = started.isoformat()
+                await self.store.async_save(self.data)
+                ir.async_delete_issue(self.hass, DOMAIN, ISSUE_SNAPSHOT_CORRUPT)
+            else:
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    ISSUE_SNAPSHOT_CORRUPT,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.ERROR,
+                    translation_key=ISSUE_SNAPSHOT_CORRUPT,
+                    translation_placeholders={
+                        "db": str(self.db),
+                        "taken": self.data["snapshot_taken"] or "never",
+                    },
+                )
+
+    async def async_prepare(self) -> dict:
+        """Build the salvaged database (minutes on a Raspberry Pi)."""
+        async with self.lock:
+            incident = self.incident
+            frozen = incident["frozen_snapshot"]
+            summary = await self.hass.async_add_executor_job(
+                salvage.prepare_salvage,
+                self.db,
+                incident["moved"],
+                frozen and Path(frozen),
+                self.work,
+            )
+            incident["summary"] = summary
+            incident["status"] = PREPARED
+            await self.store.async_save(self.data)
+            return summary
+
+    async def _async_on_close(self, _event: Event) -> None:
+        """Swap the salvaged database in once the recorder has closed the live one."""
+        if not self.incident or self.incident["status"] != PREPARED:
+            return
+        recorder = get_instance(self.hass)
+        # The recorder joins its thread at final write; wait here in case that timed out.
+        await self.hass.async_add_executor_job(recorder.join, 20)
+        if recorder.is_alive():
+            _LOGGER.error("The recorder is still running; not swapping the salvaged database in")
+            return
+        stamp = dt_util.utcnow().strftime("%Y%m%dT%H%M%S")
+        target = self.work / "salvage.db"
+        counts = await self.hass.async_add_executor_job(salvage.merge_live, target, self.db)
+        aside = await self.hass.async_add_executor_job(
+            salvage.swap_in, target, self.db, stamp
+        )
+        _LOGGER.warning("Swapped the salvaged database in, merged %s since the corruption", counts)
+        self.incident["status"] = SWAPPED
+        self.incident["merged"] = counts
+        self.incident["aside"] = [str(p) for p in aside]
+        await self.store.async_save(self.data)
+
+    async def async_discard(self) -> None:
+        """Do not salvage: forget the incident and resume snapshots."""
+        async with self.lock:
+            incident = self.incident
+            self.data["ignored"].append(incident["moved"])
+            await self.hass.async_add_executor_job(self._remove_files, incident, False)
+            self.data["incident"] = None
+            await self.store.async_save(self.data)
+            self._async_update_issues()
+
+    async def async_cleanup(self) -> None:
+        """The user checked the history: delete the kept snapshot and the leftovers."""
+        async with self.lock:
+            incident = self.incident
+            self.data["ignored"].append(incident["moved"])
+            await self.hass.async_add_executor_job(self._remove_files, incident, True)
+            self.data["incident"] = None
+            await self.store.async_save(self.data)
+            self._async_update_issues()
+
+    def _remove_files(self, incident: dict, with_corrupt: bool) -> None:
+        shutil.rmtree(self.work, ignore_errors=True)
+        paths = [Path(p) for p in incident["aside"]]
+        if incident["frozen_snapshot"]:
+            _LOGGER.info("Deleting %s", incident["frozen_snapshot"])
+            salvage.remove_db(Path(incident["frozen_snapshot"]))
+        if with_corrupt:
+            paths += salvage.find_corrupt_databases(self.db).get(incident["moved"], [])
+        for path in paths:
+            _LOGGER.info("Deleting %s", path)
+            path.unlink(missing_ok=True)
+
+    @callback
+    def _async_update_issues(self) -> None:
+        incident = self.incident
+        status = incident and incident["status"]
+        if status in (DETECTED, PREPARED):
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_SALVAGE,
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_SALVAGE,
+                translation_placeholders={
+                    "moved": local_time(incident["moved"]),
+                    "snapshot": incident["frozen_snapshot"] or "none",
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_SALVAGE)
+        if status == SWAPPED:
+            summary = incident["summary"]
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_CLEANUP,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_CLEANUP,
+                translation_placeholders={
+                    "moved": local_time(incident["moved"]),
+                    "first": str(summary["first_state"]),
+                    "snapshot": incident["frozen_snapshot"] or "none",
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_CLEANUP)
