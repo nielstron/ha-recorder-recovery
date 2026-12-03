@@ -5,37 +5,22 @@ This custom integration allows you to attempt a recovery after a failure was det
 
 It ensures validity of your database through three steps: 1) Keep daily backups and check them for validity, 2) Allow attempting recovery of the DB from the UI, 3) Cleaning up outdated backups and recovery files if everything looks good.
 
-
-## What it looks like
-
-After the recorder moved its corrupt database away, the history only goes back to the move:
-
-<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/history-cut.png" alt="History of a temperature sensor that starts at the corruption" width="652">
-
-Recorder Recovery raises a repair issue:
-
-<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/repairs-list.png" alt="The repair issue in Settings → Repairs" width="600">
-
-<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/recover-1-menu.png" alt="The repair dialog: recover or not" width="400"> <img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/recover-2-confirm.png" alt="What the recovery does" width="400"> <img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/recover-3-ready.png" alt="Summary before the restart" width="400">
-
-After the restart the history is complete again, and a second issue offers to delete the old copies:
-
-<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/history-recovered.png" alt="The same history after the recovery, without a gap" width="652">
-
-<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/cleanup.png" alt="The cleanup dialog" width="400">
-
-(Screenshots from a test instance with a simulated corruption.)
-
 ## Installation
 
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nielstron&repository=ha-recorder-recovery&category=integration)
 
-Or in HACS → ⋮ → Custom repositories, add `https://github.com/nielstron/ha-recorder-recovery` as an
-integration. Install **Recorder Recovery**, restart Home Assistant, then add the integration:
-
 [![Open your Home Assistant instance and start setting up Recorder Recovery.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=recorder_recovery)
 
-Only the default SQLite database is supported (not MariaDB or PostgreSQL).
+
+## What it looks like
+
+After the recorder moved its corrupt database away, the history only goes back to the move and the integration raises a repair issue.
+
+<img width=400 src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/history-cut.png" alt="History of a temperature sensor that starts at the corruption"> <img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/recover-1-menu.png" alt="The repair dialog: recover or not" width="400">
+
+After the restart the history is complete again, and a second issue offers to delete the old copies:
+
+<img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/history-recovered.png" alt="The same history after the recovery, without a gap" width="400"> <img src="https://raw.githubusercontent.com/nielstron/ha-recorder-recovery/main/docs/cleanup.png" alt="The cleanup dialog" width="400">
 
 ## Detailed behavior
 
