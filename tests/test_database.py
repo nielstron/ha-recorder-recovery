@@ -3,7 +3,7 @@
 from pathlib import Path
 import sqlite3
 
-from custom_components.recorder_salvage import salvage
+from custom_components.recorder_recovery import database
 
 
 def make_db(path: Path) -> None:
@@ -32,13 +32,13 @@ def test_find_corrupt_databases(tmp_path: Path) -> None:
     for name in (
         f"home-assistant_v2.db.corrupt.{t1}",
         f"home-assistant_v2.db-wal.corrupt.{t1}",
-        f"home-assistant_v2.db-wal.corrupt.{t2}",  # no main file: not a salvageable set
+        f"home-assistant_v2.db-wal.corrupt.{t2}",  # no main file: not a recoverable set
         "home-assistant_v2.db.corrupt.yesterday",
         "home-assistant_v2.db",
     ):
         (tmp_path / name).touch()
 
-    found = salvage.find_corrupt_databases(db)
+    found = database.find_corrupt_databases(db)
 
     assert list(found) == [t1]
     assert [p.name for p in found[t1]] == [
@@ -50,12 +50,12 @@ def test_find_corrupt_databases(tmp_path: Path) -> None:
 def test_corrupt_live_db_never_replaces_the_snapshot(tmp_path: Path) -> None:
     db, snapshot = tmp_path / "live.db", tmp_path / "snap" / "snapshot.db"
     make_db(db)
-    assert salvage.take_snapshot(db, snapshot.parent, 1)
+    assert database.take_snapshot(db, snapshot.parent, 1)
     good = snapshot.read_bytes()
 
     clobber_index(db, "ix_t_v")
 
-    assert not salvage.take_snapshot(db, snapshot.parent, 1)
+    assert not database.take_snapshot(db, snapshot.parent, 1)
     assert snapshot.read_bytes() == good
     assert list(snapshot.parent.iterdir()) == [snapshot]
 
@@ -69,7 +69,7 @@ def test_snapshots_rotate_by_rename(tmp_path: Path) -> None:
         con.execute("insert into t(v) values (?)", (f"generation {value}",))
         con.commit()
         con.close()
-        assert salvage.take_snapshot(db, snap, 3)
+        assert database.take_snapshot(db, snap, 3)
 
     def newest(path: Path) -> str:
         con = sqlite3.connect(path)
@@ -79,22 +79,22 @@ def test_snapshots_rotate_by_rename(tmp_path: Path) -> None:
             con.close()
 
     assert sorted(p.name for p in snap.iterdir()) == ["snapshot.1.db", "snapshot.2.db", "snapshot.db"]
-    assert [newest(salvage.snapshot_path(snap, i)) for i in range(3)] == [
+    assert [newest(database.snapshot_path(snap, i)) for i in range(3)] == [
         "generation 3",
         "generation 2",
         "generation 1",
     ]
-    assert salvage.take_snapshot(db, snap, 1)
+    assert database.take_snapshot(db, snap, 1)
     assert [p.name for p in snap.iterdir()] == ["snapshot.db"]
 
 
 MOVED = "2026-12-02T03:12:51+00:00"
 T_SNAPSHOT = 1764600000.0  # 2025-12-01, before MOVED
-T_MOVED = salvage.moved_at(MOVED).timestamp()
+T_MOVED = database.moved_at(MOVED).timestamp()
 
 
 def make_recorder_db(path: Path) -> None:
-    """The recorder tables prepare_salvage reads, with 100 states before the snapshot."""
+    """The recorder tables prepare_recovery reads, with 100 states before the snapshot."""
     con = sqlite3.connect(path)
     con.executescript(
         """
@@ -118,11 +118,11 @@ def make_recorder_db(path: Path) -> None:
     con.close()
 
 
-def test_salvage_builds_on_the_snapshot(tmp_path: Path) -> None:
+def test_recovery_builds_on_the_snapshot(tmp_path: Path) -> None:
     db = tmp_path / "home-assistant_v2.db"
     snapshot = tmp_path / "snapshot.db"
     make_recorder_db(db)
-    assert salvage.take_snapshot(db, snapshot.parent, 1)
+    assert database.take_snapshot(db, snapshot.parent, 1)
 
     con = sqlite3.connect(db)
     # After the snapshot: 50 new states and an in-place last_reported update.
@@ -143,11 +143,11 @@ def test_salvage_builds_on_the_snapshot(tmp_path: Path) -> None:
     con.execute("update states set last_reported_ts = ? where state_id = 60", (T_MOVED + 99,))
     con.commit()
     con.close()
-    db.rename(salvage.corrupt_main(db, MOVED))
+    db.rename(database.corrupt_main(db, MOVED))
 
-    summary = salvage.prepare_salvage(db, MOVED, snapshot, tmp_path / "work")
+    summary = database.prepare_recovery(db, MOVED, snapshot, tmp_path / "work")
 
-    con = sqlite3.connect(tmp_path / "work" / "salvage.db")
+    con = sqlite3.connect(tmp_path / "work" / "result.db")
     rows = {r[0]: r[1:] for r in con.execute("select state_id, state, last_reported_ts from states")}
     run = con.execute('select "end", closed_incorrect from recorder_runs').fetchone()
     names = [r[0] for r in con.execute("select entity_id from states_meta order by metadata_id")]

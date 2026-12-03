@@ -1126,7 +1126,7 @@ wheels = [
 ]
 
 [[package]]
-name = "ha-recorder-salvage"
+name = "ha-recorder-recovery"
 version = "0.1.0"
 source = { virtual = "." }
 
@@ -1141,7 +1141,7 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest-homeassistant-custom-component", specifier = "==0.13.375" },
-    { name = "sqlite-recover", editable = "../sqlite-recover" },
+    { name = "sqlite-recover", specifier = "==0.1.0" },
 ]
 
 [[package]]
@@ -2798,12 +2798,26 @@ wheels = [
 
 [[package]]
 name = "sqlite-recover"
-source = { editable = "../sqlite-recover" }
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/62/681b740fe608a28c0a7e58a138691b9934aabe1ed7ac14f788f156215f40/sqlite_recover-0.1.0.tar.gz", hash = "sha256:4be29209018878c08dc9f9e400ed6ac06f9684003d2320501f8d384f0855c79c", size = 2719741, upload-time = "2026-12-03T07:51:56.226Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/4b/16bcf307414670f0feabe8ea2cc99593cd731552a8281c051512a0938ab8/sqlite_recover-0.1.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:79f7e0ecc397c4de1dade0e05e2cedf5faf9d8911c9fbfa7f973e30c88f64dfc", size = 897261, upload-time = "2026-12-03T07:51:39.356Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/7d/f20a1ab237f33cb729f678be6587f9ef89895b425ca39961b05c0ceb1e35/sqlite_recover-0.1.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c441140165ddb8de7fcd1787f86350376827b583036870ecf36d3a136e530cd1", size = 880829, upload-time = "2026-12-03T07:51:40.518Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/7f/4f6c68407cf91a369f2c5522837b63c208d3fd1453fb6989f1e2a95e8b89/sqlite_recover-0.1.0-cp310-abi3-manylinux1_i686.manylinux_2_5_i686.whl", hash = "sha256:b41e710f44c9fa41e39967590321e174e6ea59a00cff7f065a4c44b7e6bc007c", size = 1043955, upload-time = "2026-12-03T07:51:41.547Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/10/2eb7b5c6b26a26b3e43f1bd4f5efdbadcc56dc3ac791c781029685c28386/sqlite_recover-0.1.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1d164b31139b319975c14eed5aa949e07c6f3b236d68673fc8d5aa7ba9149a0f", size = 876770, upload-time = "2026-12-03T07:51:42.49Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/0b/0531d40116715a71c52c486ad3b5b486ca91f688b3a1eeb583cac122acc5/sqlite_recover-0.1.0-cp310-abi3-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:1fc1c3691814f8fa58abcd0081f937aa8182b33ca7907c1fc7aecaad9ef9520f", size = 846703, upload-time = "2026-12-03T07:51:43.609Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/3b/22cdd9cbd2a1c319feee84ae2da4f761a96c30e7262c5cccee8996333c4d/sqlite_recover-0.1.0-cp310-abi3-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:0ce174bbe467f08e3aba2ef447136d8e95f999a5419710c993d00ea31df61adb", size = 1054508, upload-time = "2026-12-03T07:51:44.948Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/c2/de52168c95addce6c4a4b66cf098a9acd7d962e207a24a3ea6d31eb45216/sqlite_recover-0.1.0-cp310-abi3-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:39b6f53e476142f71004f2c8336abefa016de4e00b73ac79b388423f269e4da8", size = 994805, upload-time = "2026-12-03T07:51:45.917Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/8e/d59fd4e45b4933747d2c3d36450a2b194237ea243d99057a6c303118c8a4/sqlite_recover-0.1.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a315e8fe27b375970dfc3165ded388eee44f90b7721df813ef3dbf9eaf64dcf8", size = 981901, upload-time = "2026-12-03T07:51:47.118Z" },
+    { url = "https://files.pythonhosted.org/packages/72/71/d38f3256def3269988e7f670d4b90c8ad36be3faf581ae71b2beacea6c38/sqlite_recover-0.1.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:16bfdaa413b3bc6634bd201875b226dd296f3c7e6f4db52f86b9061febf44122", size = 1154885, upload-time = "2026-12-03T07:51:48.134Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/e1/04681577a84884f696c159f6ea4e90988933eb855e1361a21eb05bdb5325/sqlite_recover-0.1.0-cp310-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:b9a98946c10fd53ae06092e13d9f2ee585cf9728fbd54c9cc8e4e6dd716b7280", size = 1219266, upload-time = "2026-12-03T07:51:49.294Z" },
+    { url = "https://files.pythonhosted.org/packages/18/09/43e69a966fe1c8b078fa4aec375ca89988b058a481368cf1dd6aff527f90/sqlite_recover-0.1.0-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:ffeb690accd4bc0834ac8fe40ace303e3ea4978d778b4873512d4c56798e5a0b", size = 1278678, upload-time = "2026-12-03T07:51:50.407Z" },
+    { url = "https://files.pythonhosted.org/packages/de/7c/1bef489b9d7a08fc2d6d280082d7ba8be1480488dbe7bebe20df8372c2ab/sqlite_recover-0.1.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:cf1a613f2a027759afe6d11b6dc2be9fbae9382f819bb41cb1441e18b373580b", size = 1203265, upload-time = "2026-12-03T07:51:51.666Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/ed/ea82a1ad4fc19443624f9957dbf00088e92d4fd781ea310b5a3271ad303c/sqlite_recover-0.1.0-cp310-abi3-win32.whl", hash = "sha256:001b1a92c09751a5aaa4b785a0fc82c9ee82e9e668b36c9cd7cde45341bb0681", size = 608397, upload-time = "2026-12-03T07:51:52.896Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/1c/e00cb46a8222f656b4c465f13fefed6e2e004da297ffd36601e268fae060/sqlite_recover-0.1.0-cp310-abi3-win_amd64.whl", hash = "sha256:2479b073ab2958dfe34fcfaec531d94ec045300daa9326ec51f3e066c7a3e33d", size = 724051, upload-time = "2026-12-03T07:51:53.895Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/e7/d0bc27e28daaf814ec24d018584f7df5fe9a9b9496faaa8ba3eeb5768c0c/sqlite_recover-0.1.0-cp310-abi3-win_arm64.whl", hash = "sha256:d11163fd20af8255637e06a19a06c541398092bb7f40b18fb777ea87aefc8b89", size = 681850, upload-time = "2026-12-03T07:51:54.899Z" },
+]
 
 [[package]]
 name = "standard-aifc"

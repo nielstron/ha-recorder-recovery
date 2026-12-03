@@ -52,7 +52,7 @@ def _schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
     )
 
 
-class RecorderSalvageConfigFlow(ConfigFlow, domain=DOMAIN):
+class RecorderRecoveryConfigFlow(ConfigFlow, domain=DOMAIN):
     """Single instance setup."""
 
     VERSION = 1
@@ -61,16 +61,16 @@ class RecorderSalvageConfigFlow(ConfigFlow, domain=DOMAIN):
         if not get_instance(self.hass).db_url.startswith("sqlite:///"):
             return self.async_abort(reason="not_sqlite")
         if user_input is not None:
-            return self.async_create_entry(title="Recorder Salvage", data={}, options=user_input)
+            return self.async_create_entry(title="Recorder Recovery", data={}, options=user_input)
         return self.async_show_form(step_id="user", data_schema=_schema(self.hass, {}))
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return RecorderSalvageOptionsFlow()
+        return RecorderRecoveryOptionsFlow()
 
 
-class RecorderSalvageOptionsFlow(OptionsFlow):
+class RecorderRecoveryOptionsFlow(OptionsFlow):
     """Change the snapshot folder, time or count."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

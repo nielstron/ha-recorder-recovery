@@ -1,4 +1,4 @@
-"""Repair flows: salvage a corrupt database, and clean up after checking the history."""
+"""Repair flows: recover a corrupt database, and clean up after checking the history."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from homeassistant.components.repairs import RepairsFlow
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 
-from .const import DOMAIN, ISSUE_CLEANUP, ISSUE_SALVAGE
-from .manager import SalvageManager, local_time
+from .const import DOMAIN, ISSUE_CLEANUP, ISSUE_RECOVER
+from .manager import RecoveryManager, local_time
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,18 +23,18 @@ _LOGGER = logging.getLogger(__name__)
 async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
-    manager: SalvageManager = hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data
-    if issue_id == ISSUE_SALVAGE:
-        return SalvageFlow(manager)
+    manager: RecoveryManager = hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data
+    if issue_id == ISSUE_RECOVER:
+        return RecoveryFlow(manager)
     if issue_id == ISSUE_CLEANUP:
         return CleanupFlow(manager)
     raise ValueError(issue_id)
 
 
-class SalvageFlow(RepairsFlow):
+class RecoveryFlow(RepairsFlow):
     """Rebuild the history from the snapshot and the corrupt database, then restart to swap it in."""
 
-    def __init__(self, manager: SalvageManager) -> None:
+    def __init__(self, manager: RecoveryManager) -> None:
         self.manager = manager
         self.task: asyncio.Task | None = None
         self.summary: dict = {}
@@ -66,7 +66,7 @@ class SalvageFlow(RepairsFlow):
         try:
             self.summary = self.task.result()
         except Exception as err:  # shown to the user in the failed step
-            _LOGGER.exception("Salvage failed")
+            _LOGGER.exception("Recovery failed")
             self.error = f"{type(err).__name__}: {err}"
             return self.async_show_progress_done(next_step_id="failed")
         return self.async_show_progress_done(next_step_id="restart")
@@ -104,7 +104,7 @@ class SalvageFlow(RepairsFlow):
 class CleanupFlow(RepairsFlow):
     """Delete the kept snapshot, the corrupt files and the replaced database."""
 
-    def __init__(self, manager: SalvageManager) -> None:
+    def __init__(self, manager: RecoveryManager) -> None:
         self.manager = manager
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
@@ -146,7 +146,7 @@ def _minutes(iso: str | None) -> str:
 
 
 def _sources(s: dict) -> str:
-    """Where the rows of the salvaged database come from, as a Markdown list."""
+    """Where the rows of the rebuilt database come from, as a Markdown list."""
     if s["base"] == "recovered":
         return "- No usable snapshot: everything comes from the recovered corrupt database."
     if "since_snapshot" not in s:

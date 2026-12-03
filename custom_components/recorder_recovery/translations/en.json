@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Recorder Salvage",
+        "title": "Recorder Recovery",
         "description": "Keeps an integrity-checked copy of the recorder database, taken daily. If the recorder ever moves a corrupt database away, a repair lets you recover the history from it and from the copy.\n\nEach copy is as large as the database, and the newest is rewritten every day. On an SD card, prefer a folder on another disk.",
         "data": {
           "snapshot_dir": "Snapshot folder",
@@ -34,28 +34,28 @@
     }
   },
   "issues": {
-    "salvage": {
-      "title": "Salvage the corrupt recorder database",
+    "recover": {
+      "title": "Recover the corrupt recorder database",
       "fix_flow": {
         "step": {
           "init": {
             "title": "The recorder database was corrupt",
             "description": "At {moved} the recorder found its database corrupt, moved it away and started an empty one. Your history and long-term statistics are in the moved file.",
             "menu_options": {
-              "confirm": "Salvage the history",
-              "discard": "Don't salvage"
+              "confirm": "Recover the history",
+              "discard": "Don't recover"
             }
           },
           "confirm": {
-            "title": "Salvage the history",
-            "description": "This builds a new database: up to the snapshot taken before the corruption (`{snapshot}`) from the snapshot, and the rows written after it from the corrupt database, read with SQLite's recover extension. It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the salvaged database replaces the current one. The recorder then compiles the missing statistics."
+            "title": "Recover the history",
+            "description": "This builds a new database: up to the snapshot taken before the corruption (`{snapshot}`) from the snapshot, and the rows written after it from the corrupt database, read with SQLite's recover extension. It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the rebuilt database replaces the current one. The recorder then compiles the missing statistics."
           },
           "restart": {
             "title": "Ready to restart",
-            "description": "The salvaged database holds {states} states from {first} to {last} and {statistics} hourly statistics rows.\n\n{sources}\n- Rows SQLite could not attribute to a table, dropped: {lost_and_found}.\n\nThe data recorded since the corruption is merged in while Home Assistant shuts down. Submit to restart Home Assistant and swap the salvaged database in."
+            "description": "The rebuilt database holds {states} states from {first} to {last} and {statistics} hourly statistics rows.\n\n{sources}\n- Rows SQLite could not attribute to a table, dropped: {lost_and_found}.\n\nThe data recorded since the corruption is merged in while Home Assistant shuts down. Submit to restart Home Assistant and swap the rebuilt database in."
           },
           "discard": {
-            "title": "Don't salvage",
+            "title": "Don't recover",
             "description": "Keep the new, empty database. The kept snapshot is deleted and daily snapshots resume. The corrupt files stay where the recorder put them."
           }
         },
@@ -63,30 +63,30 @@
           "prepare": "Recovering the corrupt database. This takes several minutes."
         },
         "abort": {
-          "failed": "The salvage failed: {error}"
+          "failed": "The recovery failed: {error}"
         }
       }
     },
     "cleanup": {
-      "title": "Check the salvaged history",
+      "title": "Check the recovered history",
       "fix_flow": {
         "step": {
           "confirm": {
             "title": "Delete the old copies?",
-            "description": "The salvaged database is in use since the restart; the corruption happened at {moved}. Look at the history and the energy dashboard around that time. Once they look right, submit to delete:\n{files}\n- the corrupt files the recorder moved away at {moved}\n\nUntil then they stay on disk, so you can still go back."
+            "description": "The rebuilt database is in use since the restart; the corruption happened at {moved}. Look at the history and the energy dashboard around that time. Once they look right, submit to delete:\n{files}\n- the corrupt files the recorder moved away at {moved}\n\nUntil then they stay on disk, so you can still go back."
           }
         }
       }
     },
     "snapshot_corrupt": {
       "title": "The recorder database is corrupt",
-      "description": "Today's snapshot of `{db}` failed SQLite's integrity check, so the database itself is very likely corrupt. The last good snapshot ({taken}) is kept and is not overwritten while this lasts. The recorder will move the database away when it notices, usually at the nightly purge or the next restart; this integration then offers to salvage it.\n\nCorruption without a crash or power loss often means failing storage, such as an SD card."
+      "description": "Today's snapshot of `{db}` failed SQLite's integrity check, so the database itself is very likely corrupt. The last good snapshot ({taken}) is kept and is not overwritten while this lasts. The recorder will move the database away when it notices, usually at the nightly purge or the next restart; this integration then offers to recover it.\n\nCorruption without a crash or power loss often means failing storage, such as an SD card."
     }
   },
   "services": {
     "take_snapshot": {
       "name": "Take snapshot",
-      "description": "Replace the snapshot with a fresh, integrity-checked copy of the recorder database now, for example before an upgrade. Does nothing while a salvage is pending."
+      "description": "Take a fresh, integrity-checked snapshot of the recorder database now, for example before an upgrade. With more than one snapshot kept, the older ones move down. Does nothing while a recovery is in progress."
     }
   }
 }

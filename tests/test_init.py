@@ -10,14 +10,14 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
 
-from custom_components.recorder_salvage import salvage
-from custom_components.recorder_salvage.const import (
+from custom_components.recorder_recovery import database
+from custom_components.recorder_recovery.const import (
     CONF_SNAPSHOT_DIR,
     CONF_SNAPSHOT_TIME,
     DETECTED,
     DOMAIN,
     ISSUE_CLEANUP,
-    ISSUE_SALVAGE,
+    ISSUE_RECOVER,
     SWAPPED,
 )
 from homeassistant.components.recorder import Recorder
@@ -27,7 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from .test_salvage import clobber_index
+from .test_database import clobber_index
 
 
 @dataclass(slots=True)
@@ -66,7 +66,7 @@ def recorded(db: Path) -> list[str]:
     return [r[0] for r in rows]
 
 
-async def test_salvage_end_to_end(
+async def test_recovery_end_to_end(
     recorder_mock: Recorder, hass: HomeAssistant, hass_client, tmp_path: Path
 ) -> None:
     db = Path(dburl_to_path(recorder_mock.db_url))
@@ -82,8 +82,8 @@ async def test_salvage_end_to_end(
 
     recorder_mock.queue_task(CorruptionTask())
     await async_wait_recording_done(hass)
-    (moved,) = salvage.find_corrupt_databases(db)
-    clobber_index(salvage.corrupt_main(db, moved), "ix_states_last_updated_ts")
+    (moved,) = database.find_corrupt_databases(db)
+    clobber_index(database.corrupt_main(db, moved), "ix_states_last_updated_ts")
     await record(hass, "3")  # only in the fresh database
     assert recorded(db) == ["3"]
 
@@ -91,11 +91,11 @@ async def test_salvage_end_to_end(
     assert manager.incident["status"] == DETECTED
     assert manager.incident["frozen_snapshot"]
     assert not (tmp_path / "snap" / "snapshot.db").exists()
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_SALVAGE)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_RECOVER)
 
     client = await hass_client()
     resp = await client.post(
-        "/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": ISSUE_SALVAGE}
+        "/api/repairs/issues/fix", json={"handler": DOMAIN, "issue_id": ISSUE_RECOVER}
     )
     assert resp.status == HTTPStatus.OK
     flow = await resp.json()
@@ -136,7 +136,7 @@ async def test_cleanup_after_swap(
     moved = "2026-12-02T03:12:51.123456+00:00"
     frozen = tmp_path / "snap" / "snapshot-before.db"
     frozen.parent.mkdir()
-    keep = [frozen, Path(f"{db}.before-salvage.x"), salvage.corrupt_main(db, moved)]
+    keep = [frozen, Path(f"{db}.before-recovery.x"), database.corrupt_main(db, moved)]
     for path in keep:
         path.touch()
     hass_storage[DOMAIN] = {
@@ -157,7 +157,7 @@ async def test_cleanup_after_swap(
     assert await async_setup_component(hass, "repairs", {})
     entry = await setup_entry(hass, tmp_path)
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_CLEANUP)
-    assert not ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_SALVAGE)
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_RECOVER)
 
     client = await hass_client()
     flow = await (

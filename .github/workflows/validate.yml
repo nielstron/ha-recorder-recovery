@@ -28,14 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-        with:
-          path: ha-recorder-salvage
-      # Until sqlite-recover is on PyPI, the tests build it from source next to this repo.
-      - uses: actions/checkout@v6
-        with:
-          repository: nielstron/sqlite-recover
-          path: sqlite-recover
       - uses: astral-sh/setup-uv@v7
       - name: pytest
-        working-directory: ha-recorder-salvage
         run: uv run --frozen pytest -q

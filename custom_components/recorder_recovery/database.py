@@ -1,4 +1,4 @@
-"""Database work, all blocking: snapshots, detection, salvage and the final merge.
+"""Database work, all blocking: snapshots, detection, recovery and the final merge.
 
 Everything that touches the live database uses Python's sqlite3 module, the same SQLite
 library the recorder uses. sqlite_recover bundles its own SQLite and is only ever pointed
@@ -105,8 +105,8 @@ def _schema_version(con: sqlite3.Connection, schema: str) -> int:
     return con.execute(f"SELECT max(schema_version) FROM {schema}.schema_changes").fetchone()[0]
 
 
-def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> dict:
-    """Build work/salvage.db from the snapshot and the moved-away corrupt database.
+def prepare_recovery(db: Path, moved: str, snapshot: Path | None, work: Path) -> dict:
+    """Build work/result.db from the snapshot and the moved-away corrupt database.
 
     The snapshot passed an integrity check, so every row up to it comes from the snapshot.
     The corrupt database goes through SQLite's recover extension and adds the rows written
@@ -117,7 +117,7 @@ def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> 
 
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    salvage = work / "salvage.db"
+    result = work / "result.db"
     recovered = work / "recovered.db"
     summary: dict = {"base": None, "lost_and_found": 0}
 
@@ -148,21 +148,21 @@ def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> 
             snapshot = None
 
     if snapshot is not None:
-        shutil.copyfile(snapshot, salvage)
+        shutil.copyfile(snapshot, result)
         summary["base"] = "snapshot"
         if recovered.exists():
-            summary |= _add_since_snapshot(salvage, recovered, moved_at(moved).timestamp())
+            summary |= _add_since_snapshot(result, recovered, moved_at(moved).timestamp())
             recovered.unlink()
     elif recovered.exists():
-        recovered.rename(salvage)
+        recovered.rename(result)
         summary["base"] = "recovered"
     else:
         raise FileNotFoundError("Neither the corrupt database nor a snapshot is left")
 
-    con = sqlite3.connect(salvage, isolation_level=None)
+    con = sqlite3.connect(result, isolation_level=None)
     try:
         if not intact(con):
-            raise RuntimeError("The salvaged database failed the integrity check")
+            raise RuntimeError("The rebuilt database failed the integrity check")
         summary["states"], first, last = con.execute(
             "SELECT count(*), min(last_updated_ts), max(last_updated_ts) FROM states"
         ).fetchone()
@@ -201,8 +201,8 @@ def _in_place(con: sqlite3.Connection, table: str) -> tuple[str, ...]:
     return cols
 
 
-def _add_since_snapshot(salvage: Path, recovered: Path, moved_ts: float) -> dict:
-    """Add the recovered rows written after the snapshot to salvage, a copy of the snapshot.
+def _add_since_snapshot(result: Path, recovered: Path, moved_ts: float) -> dict:
+    """Add the recovered rows written after the snapshot to result, a copy of the snapshot.
 
     Both files descend from the same database and the recover extension keeps rowids. SQLite
     gives a new row max(rowid) + 1, so per table the rows above the snapshot's largest rowid
@@ -217,7 +217,7 @@ def _add_since_snapshot(salvage: Path, recovered: Path, moved_ts: float) -> dict
     entity is renamed. Kept from the snapshot: states.old_state_id, which the purge clears
     when it deletes the old state; the snapshot still has that state.
     """
-    con = sqlite3.connect(salvage, isolation_level=None, uri=True)  # uri: for ATTACH
+    con = sqlite3.connect(result, isolation_level=None, uri=True)  # uri: for ATTACH
     con.execute("ATTACH DATABASE ? AS r", (f"{recovered.as_uri()}?mode=ro",))
     since: dict[str, int] = {}
     restored = differing = 0
@@ -427,8 +427,8 @@ def merge_live(target: Path, live: Path) -> dict[str, int]:
     return counts
 
 
-def swap_in(salvage: Path, db: Path, stamp: str) -> list[Path]:
-    """Move the live database aside and put the salvaged one in its place.
+def swap_in(result: Path, db: Path, stamp: str) -> list[Path]:
+    """Move the live database aside and put the rebuilt one in its place.
 
     Call only while the recorder has the database closed. Returns the moved-aside files.
     """
@@ -436,8 +436,8 @@ def swap_in(salvage: Path, db: Path, stamp: str) -> list[Path]:
     for suffix in SQLITE_SUFFIXES:
         path = Path(f"{db}{suffix}")
         if path.exists():
-            dest = Path(f"{db}{suffix}.before-salvage.{stamp}")
+            dest = Path(f"{db}{suffix}.before-recovery.{stamp}")
             path.rename(dest)
             aside.append(dest)
-    os.replace(salvage, db)
+    os.replace(result, db)
     return aside

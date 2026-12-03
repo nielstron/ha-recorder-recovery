@@ -1,4 +1,4 @@
-"""Keeps the daily snapshot and drives a salvage after the recorder moved its database away."""
+"""Keeps the daily snapshot and drives a recovery after the recorder moved its database away."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import salvage
+from . import database
 from .const import (
     CONF_SNAPSHOT_DIR,
     CONF_SNAPSHOT_TIME,
@@ -32,7 +32,7 @@ from .const import (
     DOMAIN,
     FIRST_SNAPSHOT_DELAY,
     ISSUE_CLEANUP,
-    ISSUE_SALVAGE,
+    ISSUE_RECOVER,
     ISSUE_SNAPSHOT_CORRUPT,
     PREPARED,
     SCAN_INTERVAL,
@@ -46,16 +46,16 @@ STORAGE_VERSION = 1
 
 def local_time(moved: str) -> str:
     """Show the move time of a corrupt database in the user's time zone."""
-    return dt_util.as_local(salvage.moved_at(moved)).strftime("%Y-%m-%d %H:%M:%S")
+    return dt_util.as_local(database.moved_at(moved)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-class SalvageManager:
+class RecoveryManager:
     """State machine: normal -> detected -> prepared -> swapped -> (cleanup) normal.
 
     Stored data:
       snapshots_taken: start times (ISO) of the snapshots, newest first, aligned with
-        salvage.snapshot_path indices; None where that snapshot is missing
-      ignored: move times of corrupt databases the user chose not to salvage
+        database.snapshot_path indices; None where that snapshot is missing
+      ignored: move times of corrupt databases the user chose not to recover
       incident: None or {moved, frozen_snapshot, status, summary, aside}
     """
 
@@ -83,7 +83,7 @@ class SalvageManager:
         }
         if self.incident and self.incident["status"] == PREPARED:
             _LOGGER.warning(
-                "The salvaged database was not swapped in at the last shutdown; prepare it again"
+                "The rebuilt database was not swapped in at the last shutdown; prepare it again"
             )
             self.incident["status"] = DETECTED
             await self.store.async_save(self.data)
@@ -128,7 +128,7 @@ class SalvageManager:
             if self.incident:
                 return
             found = await self.hass.async_add_executor_job(
-                salvage.find_corrupt_databases, self.db
+                database.find_corrupt_databases, self.db
             )
             new = sorted(m for m in found if m not in self.data["ignored"])
             if not new:
@@ -141,10 +141,10 @@ class SalvageManager:
             frozen = None
             taken = self.data["snapshots_taken"]
             for index, when in enumerate(taken):
-                path = salvage.snapshot_path(self.snapshot_dir, index)
-                if when and datetime.fromisoformat(when) < salvage.moved_at(moved):
+                path = database.snapshot_path(self.snapshot_dir, index)
+                if when and datetime.fromisoformat(when) < database.moved_at(moved):
                     if await self.hass.async_add_executor_job(path.exists):
-                        stamp = salvage.moved_at(moved).strftime("%Y%m%dT%H%M%SZ")
+                        stamp = database.moved_at(moved).strftime("%Y%m%dT%H%M%SZ")
                         frozen = self.snapshot_dir / f"snapshot-before-{stamp}.db"
                         await self.hass.async_add_executor_job(path.rename, frozen)
                         taken[index] = None
@@ -172,7 +172,7 @@ class SalvageManager:
                 return
             started = dt_util.utcnow()
             ok = await self.hass.async_add_executor_job(
-                salvage.take_snapshot, self.db, self.snapshot_dir, self.keep
+                database.take_snapshot, self.db, self.snapshot_dir, self.keep
             )
             _LOGGER.info(
                 "Snapshot of %s %s in %s",
@@ -202,12 +202,12 @@ class SalvageManager:
                 )
 
     async def async_prepare(self) -> dict:
-        """Build the salvaged database (minutes on a Raspberry Pi)."""
+        """Build the rebuilt database (minutes on a Raspberry Pi)."""
         async with self.lock:
             incident = self.incident
             frozen = incident["frozen_snapshot"]
             summary = await self.hass.async_add_executor_job(
-                salvage.prepare_salvage,
+                database.prepare_recovery,
                 self.db,
                 incident["moved"],
                 frozen and Path(frozen),
@@ -219,29 +219,29 @@ class SalvageManager:
             return summary
 
     async def _async_on_close(self, _event: Event) -> None:
-        """Swap the salvaged database in once the recorder has closed the live one."""
+        """Swap the rebuilt database in once the recorder has closed the live one."""
         if not self.incident or self.incident["status"] != PREPARED:
             return
         recorder = get_instance(self.hass)
         # The recorder joins its thread at final write; wait here in case that timed out.
         await self.hass.async_add_executor_job(recorder.join, 20)
         if recorder.is_alive():
-            _LOGGER.error("The recorder is still running; not swapping the salvaged database in")
+            _LOGGER.error("The recorder is still running; not swapping the rebuilt database in")
             return
         stamp = dt_util.utcnow().strftime("%Y%m%dT%H%M%S")
-        target = self.work / "salvage.db"
-        counts = await self.hass.async_add_executor_job(salvage.merge_live, target, self.db)
+        target = self.work / "result.db"
+        counts = await self.hass.async_add_executor_job(database.merge_live, target, self.db)
         aside = await self.hass.async_add_executor_job(
-            salvage.swap_in, target, self.db, stamp
+            database.swap_in, target, self.db, stamp
         )
-        _LOGGER.warning("Swapped the salvaged database in, merged %s since the corruption", counts)
+        _LOGGER.warning("Swapped the rebuilt database in, merged %s since the corruption", counts)
         self.incident["status"] = SWAPPED
         self.incident["merged"] = counts
         self.incident["aside"] = [str(p) for p in aside]
         await self.store.async_save(self.data)
 
     async def async_discard(self) -> None:
-        """Do not salvage: forget the incident and resume snapshots."""
+        """Do not recover: forget the incident and resume snapshots."""
         async with self.lock:
             incident = self.incident
             self.data["ignored"].append(incident["moved"])
@@ -265,9 +265,9 @@ class SalvageManager:
         paths = [Path(p) for p in incident["aside"]]
         if incident["frozen_snapshot"]:
             _LOGGER.info("Deleting %s", incident["frozen_snapshot"])
-            salvage.remove_db(Path(incident["frozen_snapshot"]))
+            database.remove_db(Path(incident["frozen_snapshot"]))
         if with_corrupt:
-            paths += salvage.find_corrupt_databases(self.db).get(incident["moved"], [])
+            paths += database.find_corrupt_databases(self.db).get(incident["moved"], [])
         for path in paths:
             _LOGGER.info("Deleting %s", path)
             path.unlink(missing_ok=True)
@@ -280,18 +280,18 @@ class SalvageManager:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                ISSUE_SALVAGE,
+                ISSUE_RECOVER,
                 is_fixable=True,
                 is_persistent=False,
                 severity=ir.IssueSeverity.ERROR,
-                translation_key=ISSUE_SALVAGE,
+                translation_key=ISSUE_RECOVER,
                 translation_placeholders={
                     "moved": local_time(incident["moved"]),
                     "snapshot": incident["frozen_snapshot"] or "none",
                 },
             )
         else:
-            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_SALVAGE)
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_RECOVER)
         if status == SWAPPED:
             summary = incident["summary"]
             ir.async_create_issue(
