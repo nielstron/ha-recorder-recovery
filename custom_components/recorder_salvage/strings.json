@@ -40,11 +40,11 @@
           },
           "confirm": {
             "title": "Salvage the history",
-            "description": "This recovers every readable row of the corrupt database with SQLite's recover extension and fills gaps from the snapshot taken before the corruption (`{snapshot}`). It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the salvaged database replaces the current one. The recorder then compiles the missing statistics."
+            "description": "This builds a new database: up to the snapshot taken before the corruption (`{snapshot}`) from the snapshot, and the rows written after it from the corrupt database, read with SQLite's recover extension. It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the salvaged database replaces the current one. The recorder then compiles the missing statistics."
           },
           "restart": {
             "title": "Ready to restart",
-            "description": "The salvaged database holds {states} states from {first} to {last} and {statistics} hourly statistics rows. Rows added from the snapshot: {from_snapshot}. Unattributable rows dropped: {lost_and_found}.\n\nSubmit to restart Home Assistant and swap the salvaged database in."
+            "description": "The salvaged database holds {states} states from {first} to {last} and {statistics} hourly statistics rows.\n\n{sources}\n- Rows SQLite could not attribute to a table, dropped: {lost_and_found}.\n\nThe data recorded since the corruption is merged in while Home Assistant shuts down. Submit to restart Home Assistant and swap the salvaged database in."
           },
           "discard": {
             "title": "Don't salvage",

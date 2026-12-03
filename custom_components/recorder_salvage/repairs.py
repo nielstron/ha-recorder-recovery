@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -30,7 +32,7 @@ async def async_create_fix_flow(
 
 
 class SalvageFlow(RepairsFlow):
-    """Recover the corrupt database, fill gaps from the snapshot, then restart to swap it in."""
+    """Rebuild the history from the snapshot and the corrupt database, then restart to swap it in."""
 
     def __init__(self, manager: SalvageManager) -> None:
         self.manager = manager
@@ -81,11 +83,10 @@ class SalvageFlow(RepairsFlow):
             data_schema=vol.Schema({}),
             description_placeholders={
                 "states": str(s["states"]),
-                "first": str(s["first_state"]),
-                "last": str(s["last_state"]),
+                "first": _minutes(s["first_state"]),
+                "last": _minutes(s["last_state"]),
                 "statistics": str(s["statistics"]),
-                "from_snapshot": ", ".join(f"{k}: {v}" for k, v in s["from_snapshot"].items())
-                or "nothing",
+                "sources": _sources(s),
                 "lost_and_found": str(s["lost_and_found"]),
             },
         )
@@ -119,10 +120,42 @@ class CleanupFlow(RepairsFlow):
             step_id="confirm",
             data_schema=vol.Schema({}),
             description_placeholders={
-                "files": "\n".join(
-                    f"- `{p}`"
-                    for p in [incident["frozen_snapshot"], *incident["aside"]]
-                    if p
+                "files": _file_list(
+                    self.hass.config.config_dir,
+                    [p for p in [incident["frozen_snapshot"], *incident["aside"]] if p],
                 ),
             },
         )
+
+
+def _file_list(config_dir: str, paths: list[str]) -> str:
+    """Markdown list of the files, relative to the config directory, one line per database."""
+    mains: dict[str, bool] = {}
+    for path in paths:
+        main = re.sub(r"\.db-(?:wal|shm)(?=\.|$)", ".db", path)
+        mains[main] = mains.get(main, False) or main != path
+    lines = []
+    for main, sidecars in mains.items():
+        shown = os.path.relpath(main, config_dir) if main.startswith(config_dir + os.sep) else main
+        lines.append(f"- `{shown}`" + (" with its `-wal` and `-shm` files" if sidecars else ""))
+    return "\n".join(lines)
+
+
+def _minutes(iso: str | None) -> str:
+    return iso[:16].replace("T", " ") if iso else "-"
+
+
+def _sources(s: dict) -> str:
+    """Where the rows of the salvaged database come from, as a Markdown list."""
+    if s["base"] == "recovered":
+        return "- No usable snapshot: everything comes from the recovered corrupt database."
+    if "since_snapshot" not in s:
+        return "- The corrupt database is gone: everything comes from the snapshot."
+    since = ", ".join(f"{k} {v}" for k, v in s["since_snapshot"].items()) or "none"
+    return (
+        f"- Up to {_minutes(s['snapshot_until'])}: the snapshot. It brings back "
+        f"{s['restored_from_snapshot']} rows the corrupt database no longer had: destroyed "
+        "by the corruption, or purged after the snapshot (the next purge removes those again).\n"
+        f"- From then until the corruption: rows recovered from the corrupt database ({since}).\n"
+        f"- Recovered rows that disagreed with the snapshot, ignored: {s['differing']}."
+    )

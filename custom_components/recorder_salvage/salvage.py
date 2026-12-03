@@ -95,18 +95,20 @@ def _schema_version(con: sqlite3.Connection, schema: str) -> int:
 
 
 def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> dict:
-    """Build work/salvage.db from the moved-away corrupt database and the snapshot.
+    """Build work/salvage.db from the snapshot and the moved-away corrupt database.
 
-    The corrupt database goes through SQLite's recover extension. Its result is the base,
-    as it is newer than the snapshot; rows that the corruption destroyed are filled in
-    from the snapshot. Returns a summary for the user.
+    The snapshot passed an integrity check, so every row up to it comes from the snapshot.
+    The corrupt database goes through SQLite's recover extension and adds the rows written
+    between the snapshot and the corruption. Without a usable snapshot the recovered
+    database is used alone. Returns a summary for the user.
     """
     from sqlite_recover import recover  # noqa: PLC0415  (heavy, only needed here)
 
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     salvage = work / "salvage.db"
-    summary: dict = {"from_corrupt": False, "from_snapshot": {}}
+    recovered = work / "recovered.db"
+    summary: dict = {"base": None, "lost_and_found": 0}
 
     main = corrupt_main(db, moved)
     if main.exists():
@@ -119,28 +121,35 @@ def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> 
             src_uri = str(src)
         else:
             src_uri = f"{main.as_uri()}?immutable=1"
-        recover(src_uri, salvage)
+        recover(src_uri, recovered)
         for suffix in SQLITE_SUFFIXES:
             (work / f"corrupt.db{suffix}").unlink(missing_ok=True)
-        summary["from_corrupt"] = True
-    elif snapshot is not None:
-        shutil.copyfile(snapshot, salvage)
-        snapshot = None
-    else:
-        raise FileNotFoundError("Neither the corrupt database nor a snapshot is left")
-
-    con = sqlite3.connect(salvage, isolation_level=None, uri=True)  # uri: for ATTACH
-    try:
-        summary["lost_and_found"] = 0
-        if con.execute(
-            "SELECT 1 FROM sqlite_master WHERE name = 'lost_and_found'"
-        ).fetchone():
+        con = sqlite3.connect(recovered, isolation_level=None)
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'lost_and_found'").fetchone():
             summary["lost_and_found"] = con.execute(
                 "SELECT count(*) FROM lost_and_found"
             ).fetchone()[0]
             con.execute("DROP TABLE lost_and_found")
-        if snapshot is not None:
-            summary["from_snapshot"] = _fill_from(con, snapshot)
+        version = _schema_version(con, "main")
+        con.close()
+        if snapshot is not None and _file_schema_version(snapshot) != version:
+            _LOGGER.warning("Snapshot has another schema version; not using it")
+            snapshot = None
+
+    if snapshot is not None:
+        shutil.copyfile(snapshot, salvage)
+        summary["base"] = "snapshot"
+        if recovered.exists():
+            summary |= _add_since_snapshot(salvage, recovered, moved_at(moved).timestamp())
+            recovered.unlink()
+    elif recovered.exists():
+        recovered.rename(salvage)
+        summary["base"] = "recovered"
+    else:
+        raise FileNotFoundError("Neither the corrupt database nor a snapshot is left")
+
+    con = sqlite3.connect(salvage, isolation_level=None)
+    try:
         if not intact(con):
             raise RuntimeError("The salvaged database failed the integrity check")
         summary["states"], first, last = con.execute(
@@ -154,39 +163,134 @@ def prepare_salvage(db: Path, moved: str, snapshot: Path | None, work: Path) -> 
     return summary
 
 
-def _fill_from(con: sqlite3.Connection, snapshot: Path) -> dict[str, int]:
-    """Insert the snapshot rows that are missing in the salvage database.
-
-    Both files descend from the same database, so equal primary keys are the same row.
-    """
-    con.execute("ATTACH DATABASE ? AS s", (f"{snapshot.as_uri()}?mode=ro",))
+def _file_schema_version(path: Path) -> int:
+    con = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
     try:
-        if _schema_version(con, "s") != _schema_version(con, "main"):
-            _LOGGER.warning("Snapshot has another schema version; not using it")
-            return {}
-        added = {}
-        con.execute("BEGIN")
-        tables = con.execute(
-            "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchall()
-        for (table,) in tables:
-            snap_cols = {r[1] for r in con.execute(f'PRAGMA s.table_info("{table}")')}
-            cols = ", ".join(
-                f'"{r[1]}"'
-                for r in con.execute(f'PRAGMA main.table_info("{table}")')
-                if r[1] in snap_cols
-            )
-            if not cols:
-                continue
-            cur = con.execute(
-                f'INSERT OR IGNORE INTO main."{table}" ({cols}) SELECT {cols} FROM s."{table}"'
-            )
-            if cur.rowcount:
-                added[table] = cur.rowcount
-        con.execute("COMMIT")
-        return added
+        return _schema_version(con, "main")
     finally:
-        con.execute("DETACH DATABASE s")
+        con.close()
+
+
+# Columns the recorder changes in existing rows; see _add_since_snapshot. "*" is every
+# column but the primary key.
+IN_PLACE = {
+    "states": ("last_reported_ts", "old_state_id"),
+    "recorder_runs": ("end", "closed_incorrect"),
+    "states_meta": ("entity_id",),
+    "statistics_meta": "*",
+}
+# The renames among them, taken from the recovered database as they are.
+RENAMES = ("states_meta", "statistics_meta")
+
+
+def _in_place(con: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    cols = IN_PLACE.get(table, ())
+    if cols == "*":
+        cols = tuple(r[1] for r in con.execute(f'PRAGMA main.table_info("{table}")') if not r[5])
+    return cols
+
+
+def _add_since_snapshot(salvage: Path, recovered: Path, moved_ts: float) -> dict:
+    """Add the recovered rows written after the snapshot to salvage, a copy of the snapshot.
+
+    Both files descend from the same database and the recover extension keeps rowids. SQLite
+    gives a new row max(rowid) + 1, so per table the rows above the snapshot's largest rowid
+    are the ones written after the snapshot. Recovered rows at or below it are ignored: the
+    snapshot has the verified version, and a recovered row it lacks was either purged or
+    comes from a damaged page.
+
+    The recorder also changes some existing rows (IN_PLACE); those changes are not counted
+    as disagreeing. Taken from the recovered row: states.last_reported_ts when an entity
+    reports an unchanged state (if newer than the snapshot's and not after the corruption),
+    recorder_runs.end when a run ends, and the entity and statistic ids and metadata when an
+    entity is renamed. Kept from the snapshot: states.old_state_id, which the purge clears
+    when it deletes the old state; the snapshot still has that state.
+    """
+    con = sqlite3.connect(salvage, isolation_level=None, uri=True)  # uri: for ATTACH
+    con.execute("ATTACH DATABASE ? AS r", (f"{recovered.as_uri()}?mode=ro",))
+    since: dict[str, int] = {}
+    restored = differing = 0
+    con.execute("BEGIN")
+    tables = [
+        name
+        for (name,) in con.execute(
+            "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    ]
+    snapshot_max = {}
+    for table in tables:
+        rec_cols = {r[1] for r in con.execute(f'PRAGMA r.table_info("{table}")')}
+        if not rec_cols:
+            continue
+        cols = [r[1] for r in con.execute(f'PRAGMA main.table_info("{table}")') if r[1] in rec_cols]
+        col_list = ", ".join(f'"{c}"' for c in cols)
+        top = snapshot_max[table] = con.execute(
+            f'SELECT coalesce(max(rowid), 0) FROM main."{table}"'
+        ).fetchone()[0]
+        # Before inserting: rows of the snapshot that the recover extension did not find,
+        # and recovered rows up to the snapshot that are not in it as they are.
+        restored += con.execute(
+            f'SELECT count(*) FROM main."{table}" '
+            f'WHERE rowid NOT IN (SELECT rowid FROM r."{table}" WHERE rowid <= ?)',
+            (top,),
+        ).fetchone()[0]
+        in_place = _in_place(con, table)
+        compared = ", ".join(f'"{c}"' for c in cols if c not in in_place)
+        differing += con.execute(
+            f'SELECT count(*) FROM (SELECT rowid, {compared} FROM r."{table}" WHERE rowid <= ? '
+            f'EXCEPT SELECT rowid, {compared} FROM main."{table}")',
+            (top,),
+        ).fetchone()[0]
+        cur = con.execute(
+            f'INSERT OR IGNORE INTO main."{table}" ({col_list}) '
+            f'SELECT {col_list} FROM r."{table}" WHERE rowid > ? ORDER BY rowid',
+            (top,),
+        )
+        if cur.rowcount:
+            since[table] = cur.rowcount
+    updated = 0
+    if "states" in snapshot_max:
+        updated += con.execute(
+            "UPDATE main.states AS s SET last_reported_ts = r.last_reported_ts "
+            "FROM r.states AS r WHERE r.state_id = s.state_id AND s.state_id <= ? "
+            "AND r.metadata_id IS s.metadata_id AND r.last_updated_ts IS s.last_updated_ts "
+            "AND r.last_reported_ts > coalesce(s.last_reported_ts, s.last_updated_ts) "
+            "AND r.last_reported_ts <= ?",
+            (snapshot_max["states"], moved_ts),
+        ).rowcount
+    for table in RENAMES:
+        if table not in snapshot_max:
+            continue
+        cols = _in_place(con, table)
+        updated += con.execute(
+            f'UPDATE OR IGNORE main."{table}" AS s SET '
+            + ", ".join(f'"{c}" = r."{c}"' for c in cols)
+            + f' FROM r."{table}" AS r WHERE r.rowid = s.rowid AND s.rowid <= ? AND ('
+            + " OR ".join(f'r."{c}" IS NOT s."{c}"' for c in cols)
+            + ")",
+            (snapshot_max[table],),
+        ).rowcount
+    if "recorder_runs" in snapshot_max:
+        updated += con.execute(
+            'UPDATE main.recorder_runs AS s SET "end" = r."end", '
+            "closed_incorrect = r.closed_incorrect FROM r.recorder_runs AS r "
+            'WHERE r.run_id = s.run_id AND r.start = s.start AND s."end" IS NULL '
+            'AND r."end" IS NOT NULL'
+        ).rowcount
+    snapshot_until = con.execute(
+        "SELECT max(last_updated_ts) FROM main.states WHERE state_id <= ?",
+        (snapshot_max.get("states", 0),),
+    ).fetchone()[0]
+    con.execute("COMMIT")
+    con.execute("DETACH DATABASE r")
+    con.close()
+    return {
+        "snapshot_until": snapshot_until and datetime.fromtimestamp(snapshot_until).isoformat(),
+        "since_snapshot": since,
+        "restored_from_snapshot": restored,
+        "differing": differing,
+        "updated_in_place": updated,
+    }
 
 
 def merge_live(target: Path, live: Path) -> dict[str, int]:
