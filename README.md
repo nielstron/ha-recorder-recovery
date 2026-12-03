@@ -5,11 +5,7 @@ This custom integration allows you to attempt a recovery after a failure was det
 
 It ensures validity of your database through three steps: 1) Keep daily backups and check them for validity, 2) Allow attempting recovery of the DB from the UI, 3) Cleaning up outdated backups and recovery files if everything looks good.
 
-## Installation
-
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nielstron&repository=ha-recorder-recovery&category=integration)
-
-[![Open your Home Assistant instance and start setting up Recorder Recovery.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=recorder_recovery)
 
 
 ## What it looks like
