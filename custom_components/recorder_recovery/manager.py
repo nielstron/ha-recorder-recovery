@@ -49,6 +49,14 @@ def local_time(moved: str) -> str:
     return dt_util.as_local(database.moved_at(moved)).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _kept_sentence(taken: list[str | None]) -> str:
+    """What the corrupt-database issue says about the snapshots."""
+    if last := next((t for t in taken if t), None):
+        when = dt_util.as_local(datetime.fromisoformat(last)).strftime("%Y-%m-%d %H:%M")
+        return f"The last good snapshot ({when}) is kept and is not replaced while this lasts. "
+    return "No snapshot is kept, so a recovery will use the corrupt database alone. "
+
+
 class RecoveryManager:
     """State machine: normal -> detected -> prepared -> swapped -> (cleanup) normal.
 
@@ -94,6 +102,15 @@ class RecoveryManager:
         entry.async_on_unload(
             async_track_time_interval(self.hass, self._async_scan_tick, SCAN_INTERVAL)
         )
+        entry.async_on_unload(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_on_close)
+        )
+        if self.keep == 0:
+            # No snapshots: the daily run only checks the live database, and a recovery
+            # uses the corrupt database alone.
+            await self.hass.async_add_executor_job(database.remove_snapshots, self.snapshot_dir)
+            self.data["snapshots_taken"] = []
+            await self.store.async_save(self.data)
         at = time.fromisoformat(entry.options[CONF_SNAPSHOT_TIME])
         entry.async_on_unload(
             async_track_time_change(
@@ -104,10 +121,7 @@ class RecoveryManager:
                 second=at.second,
             )
         )
-        entry.async_on_unload(
-            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_on_close)
-        )
-        if not any(self.data["snapshots_taken"]):
+        if self.keep and not any(self.data["snapshots_taken"]):
             entry.async_on_unload(async_at_started(self.hass, self._async_schedule_first))
 
     @callback
@@ -165,25 +179,33 @@ class RecoveryManager:
             self._async_update_issues()
 
     async def async_snapshot(self) -> None:
-        """Take a fresh, integrity-checked snapshot of the live database."""
+        """Take a fresh, integrity-checked snapshot of the live database.
+
+        With no snapshots kept, only check the live database.
+        """
         await self.async_scan()
         async with self.lock:
             if self.incident and self.incident["status"] != SWAPPED:
                 return
             started = dt_util.utcnow()
-            ok = await self.hass.async_add_executor_job(
-                database.take_snapshot, self.db, self.snapshot_dir, self.keep
-            )
+            if self.keep:
+                ok = await self.hass.async_add_executor_job(
+                    database.take_snapshot, self.db, self.snapshot_dir, self.keep
+                )
+            else:
+                ok = await self.hass.async_add_executor_job(database.check_live, self.db)
             _LOGGER.info(
-                "Snapshot of %s %s in %s",
+                "%s of %s %s in %s",
+                "Snapshot" if self.keep else "Integrity check",
                 self.db,
-                "taken" if ok else "FAILED the integrity check",
+                "passed" if ok else "FAILED the integrity check",
                 dt_util.utcnow() - started,
             )
             if ok:
-                taken = [started.isoformat(), *self.data["snapshots_taken"]]
-                self.data["snapshots_taken"] = taken[: self.keep]
-                await self.store.async_save(self.data)
+                if self.keep:
+                    taken = [started.isoformat(), *self.data["snapshots_taken"]]
+                    self.data["snapshots_taken"] = taken[: self.keep]
+                    await self.store.async_save(self.data)
                 ir.async_delete_issue(self.hass, DOMAIN, ISSUE_SNAPSHOT_CORRUPT)
             else:
                 ir.async_create_issue(
@@ -195,9 +217,7 @@ class RecoveryManager:
                     translation_key=ISSUE_SNAPSHOT_CORRUPT,
                     translation_placeholders={
                         "db": str(self.db),
-                        "taken": next(
-                            (t for t in self.data["snapshots_taken"] if t), "never"
-                        ),
+                        "kept": _kept_sentence(self.data["snapshots_taken"]),
                     },
                 )
 

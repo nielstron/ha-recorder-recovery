@@ -52,7 +52,7 @@ class RecoveryFlow(RepairsFlow):
             data_schema=vol.Schema({}),
             description_placeholders={
                 "moved": local_time(incident["moved"]),
-                "snapshot": incident["frozen_snapshot"] or "none",
+                "plan": _plan(self.hass.config.config_dir, incident["frozen_snapshot"]),
             },
         )
 
@@ -126,6 +126,21 @@ class CleanupFlow(RepairsFlow):
                 ),
             },
         )
+
+
+def _plan(config_dir: str, snapshot: str | None) -> str:
+    """How the rebuilt database is put together, for the confirm step."""
+    if snapshot is None:
+        return (
+            "from the corrupt database alone, read with SQLite's recover extension (there is "
+            "no snapshot from before the corruption)"
+        )
+    shown = os.path.relpath(snapshot, config_dir) if snapshot.startswith(config_dir + os.sep) else snapshot
+    return (
+        f"with everything up to the snapshot taken before the corruption (`{shown}`) from that "
+        "snapshot, and the rows written after it from the corrupt database, read with SQLite's "
+        "recover extension"
+    )
 
 
 def _file_list(config_dir: str, paths: list[str]) -> str:

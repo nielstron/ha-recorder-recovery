@@ -60,6 +60,20 @@ def test_corrupt_live_db_never_replaces_the_snapshot(tmp_path: Path) -> None:
     assert list(snapshot.parent.iterdir()) == [snapshot]
 
 
+def test_check_live_reads_only(tmp_path: Path) -> None:
+    """With no snapshot kept, the live database is checked in place without writing."""
+    (tmp_path / "db").mkdir()
+    db = tmp_path / "db" / "live.db"
+    make_db(db)
+    before = db.read_bytes()
+    assert database.check_live(db)
+    clobber_index(db, "ix_t_v")
+    after_clobber = db.read_bytes()
+    assert not database.check_live(db)
+    assert db.read_bytes() == after_clobber != before
+    assert [p.name for p in db.parent.iterdir()] == ["live.db"]
+
+
 def test_snapshots_rotate_by_rename(tmp_path: Path) -> None:
     """keep=3 holds the three newest snapshots; lowering keep drops the oldest."""
     db, snap = tmp_path / "live.db", tmp_path / "snap"

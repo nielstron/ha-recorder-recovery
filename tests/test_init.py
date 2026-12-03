@@ -5,6 +5,8 @@ from http import HTTPStatus
 from pathlib import Path
 import sqlite3
 
+import pytest
+
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
@@ -14,6 +16,7 @@ from custom_components.recorder_recovery import database
 from custom_components.recorder_recovery.const import (
     CONF_SNAPSHOT_DIR,
     CONF_SNAPSHOT_TIME,
+    CONF_SNAPSHOTS_KEPT,
     DETECTED,
     DOMAIN,
     ISSUE_CLEANUP,
@@ -40,10 +43,14 @@ class CorruptionTask(RecorderTask):
         instance._handle_sqlite_corruption(True)
 
 
-async def setup_entry(hass: HomeAssistant, tmp_path: Path) -> MockConfigEntry:
+async def setup_entry(hass: HomeAssistant, tmp_path: Path, kept: int = 1) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
-        options={CONF_SNAPSHOT_DIR: str(tmp_path / "snap"), CONF_SNAPSHOT_TIME: "04:30:00"},
+        options={
+            CONF_SNAPSHOT_DIR: str(tmp_path / "snap"),
+            CONF_SNAPSHOT_TIME: "04:30:00",
+            CONF_SNAPSHOTS_KEPT: kept,
+        },
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -66,18 +73,20 @@ def recorded(db: Path) -> list[str]:
     return [r[0] for r in rows]
 
 
+@pytest.mark.parametrize("kept", [1, 0])
 async def test_recovery_end_to_end(
-    recorder_mock: Recorder, hass: HomeAssistant, hass_client, tmp_path: Path
+    recorder_mock: Recorder, hass: HomeAssistant, hass_client, tmp_path: Path, kept: int
 ) -> None:
+    """With a snapshot, and with snapshots turned off (the corrupt database alone)."""
     db = Path(dburl_to_path(recorder_mock.db_url))
     assert await async_setup_component(hass, "repairs", {})
     restart = async_mock_service(hass, "homeassistant", "restart")
-    entry = await setup_entry(hass, tmp_path)
+    entry = await setup_entry(hass, tmp_path, kept)
     manager = entry.runtime_data
 
     await record(hass, "1")
     await manager.async_snapshot()
-    assert (tmp_path / "snap" / "snapshot.db").exists()
+    assert (tmp_path / "snap" / "snapshot.db").exists() == bool(kept)
     await record(hass, "2")  # only in the database that will get corrupt
 
     recorder_mock.queue_task(CorruptionTask())
@@ -89,7 +98,7 @@ async def test_recovery_end_to_end(
 
     await manager.async_scan()
     assert manager.incident["status"] == DETECTED
-    assert manager.incident["frozen_snapshot"]
+    assert bool(manager.incident["frozen_snapshot"]) == bool(kept)
     assert not (tmp_path / "snap" / "snapshot.db").exists()
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_RECOVER)
 
@@ -103,6 +112,7 @@ async def test_recovery_end_to_end(
     url = f"/api/repairs/issues/fix/{flow['flow_id']}"
     flow = await (await client.post(url, json={"next_step_id": "confirm"})).json()
     assert flow["step_id"] == "confirm"
+    assert ("alone" in flow["description_placeholders"]["plan"]) == (not kept)
     flow = await (await client.post(url, json={})).json()
     assert flow["type"] == "progress"
     await hass.async_block_till_done()
@@ -123,10 +133,13 @@ async def test_recovery_end_to_end(
     assert con.execute('SELECT count(*) FROM recorder_runs WHERE "end" IS NULL').fetchone()[0] == 0
     con.close()
     assert all(Path(p).exists() for p in manager.incident["aside"])
-    # The kept snapshot stays a single file (no WAL/SHM next to it).
-    assert [p.name for p in (tmp_path / "snap").iterdir()] == [
-        Path(manager.incident["frozen_snapshot"]).name
-    ]
+    if kept:
+        # The kept snapshot stays a single file (no WAL/SHM next to it).
+        assert [p.name for p in (tmp_path / "snap").iterdir()] == [
+            Path(manager.incident["frozen_snapshot"]).name
+        ]
+    else:
+        assert not (tmp_path / "snap").exists()
 
 
 async def test_cleanup_after_swap(
@@ -172,3 +185,17 @@ async def test_cleanup_after_swap(
     assert not any(p.exists() for p in keep)
     assert entry.runtime_data.incident is None
     assert not ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_CLEANUP)
+
+
+async def test_zero_snapshots_removes_the_rotation(
+    recorder_mock: Recorder, hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Lowering the option to 0 deletes the rotating snapshots, not one kept for a recovery."""
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    for name in ("snapshot.db", "snapshot.1.db", "snapshot-before-20261202T031351Z.db"):
+        (snap / name).touch()
+
+    await setup_entry(hass, tmp_path, kept=0)
+
+    assert [p.name for p in snap.iterdir()] == ["snapshot-before-20261202T031351Z.db"]

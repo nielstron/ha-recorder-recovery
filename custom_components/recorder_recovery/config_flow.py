@@ -44,7 +44,7 @@ def _schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_SNAPSHOTS_KEPT, DEFAULT_SNAPSHOTS_KEPT),
             ): vol.All(
                 NumberSelector(
-                    NumberSelectorConfig(min=1, max=30, step=1, mode=NumberSelectorMode.BOX)
+                    NumberSelectorConfig(min=0, max=30, step=1, mode=NumberSelectorMode.BOX)
                 ),
                 vol.Coerce(int),
             ),

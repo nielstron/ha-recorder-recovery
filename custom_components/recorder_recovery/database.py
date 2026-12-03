@@ -62,6 +62,26 @@ def intact(con: sqlite3.Connection, schema: str = "main") -> bool:
         return False
 
 
+def check_live(db: Path) -> bool:
+    """Run a full integrity check on the live database through a read-only connection.
+
+    For when no snapshot is kept: nothing is written. In WAL mode it is a read transaction
+    like any other, so the recorder keeps writing meanwhile.
+    """
+    con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+    try:
+        return intact(con)
+    finally:
+        con.close()
+
+
+def remove_snapshots(directory: Path) -> None:
+    """Delete the rotating snapshots (not a snapshot kept for a recovery)."""
+    for path in [directory / "snapshot.db", *directory.glob("snapshot.*.db")]:
+        if path.name == "snapshot.db" or path.name.split(".")[1].isdigit():
+            path.unlink(missing_ok=True)
+
+
 def snapshot_path(directory: Path, index: int) -> Path:
     """The newest snapshot is snapshot.db, older ones snapshot.1.db, snapshot.2.db, ..."""
     return directory / ("snapshot.db" if index == 0 else f"snapshot.{index}.db")

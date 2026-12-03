@@ -29,7 +29,9 @@ gets it back:
    SQLite's online backup API and runs a full integrity check on the copy. Only an intact copy replaces the
    previous snapshot, so a database that is already silently corrupt never overwrites the last good snapshot.
    A failed check raises a repair issue right away, often before the recorder notices. By default one
-   snapshot is kept; the options can keep more daily ones.
+   snapshot is kept; the options can keep more daily ones, or none: then the daily check runs on the live
+   database through a read-only connection, without writing anything, and a recovery uses the corrupt
+   database alone.
 2. **Detection.** Every five minutes it looks for databases the recorder moved away. When it finds one, it
    keeps the snapshot from before the corruption (it is no longer overwritten) and raises a repair issue.
 3. **Recovery.** The repair rebuilds the history from the snapshot and the moved file, which it reads with
@@ -56,6 +58,7 @@ There is also a `recorder_recovery.take_snapshot` action, for example before an 
 
 - Each snapshot is the size of the original database. The latest one is rewritten every day. If you can, choose a snapshot folder on another disk or a network share.
   Keeping more snapshots costs disk space but no extra writes, as older ones are renamed, not copied.
+  Keeping none costs no writes at all, at the price of recovering from the corrupt file alone.
 - A recovery temporarily needs about twice the database size in `/config/.cache`.
 
 > Corruption without a crash or power loss often means failing storage. Snapshots and recovery do not fix that.

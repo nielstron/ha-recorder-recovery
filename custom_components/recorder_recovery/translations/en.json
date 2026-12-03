@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "Recorder Recovery",
-        "description": "Keeps an integrity-checked copy of the recorder database, taken daily. If the recorder ever moves a corrupt database away, a repair lets you recover the history from it and from the copy.\n\nEach copy is as large as the database, and the newest is rewritten every day. On an SD card, prefer a folder on another disk.",
+        "description": "Checks the recorder database daily with SQLite's integrity check and keeps a copy that passed it. If the recorder ever moves a corrupt database away, a repair lets you recover the history from it and from the copy.\n\nEach copy is as large as the database, and the newest is rewritten every day. On an SD card, prefer a folder on another disk.",
         "data": {
           "snapshot_dir": "Snapshot folder",
-          "snapshot_time": "Daily snapshot time",
+          "snapshot_time": "Daily check time",
           "snapshots_kept": "Snapshots to keep"
         },
         "data_description": {
-          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes."
+          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes. With 0, the daily check runs on the live database without writing anything, and a recovery uses the corrupt database alone."
         }
       }
     },
@@ -24,11 +24,11 @@
       "init": {
         "data": {
           "snapshot_dir": "Snapshot folder",
-          "snapshot_time": "Daily snapshot time",
+          "snapshot_time": "Daily check time",
           "snapshots_kept": "Snapshots to keep"
         },
         "data_description": {
-          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes."
+          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes. With 0, the daily check runs on the live database without writing anything, and a recovery uses the corrupt database alone."
         }
       }
     }
@@ -48,7 +48,7 @@
           },
           "confirm": {
             "title": "Recover the history",
-            "description": "This builds a new database: up to the snapshot taken before the corruption (`{snapshot}`) from the snapshot, and the rows written after it from the corrupt database, read with SQLite's recover extension. It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the rebuilt database replaces the current one. The recorder then compiles the missing statistics."
+            "description": "This builds a new database {plan}. It can take several minutes and needs free disk space of about twice the database size.\n\nAfterwards Home Assistant restarts. While it shuts down, the data recorded since the corruption is merged in and the rebuilt database replaces the current one. The recorder then compiles the missing statistics."
           },
           "restart": {
             "title": "Ready to restart",
@@ -80,13 +80,13 @@
     },
     "snapshot_corrupt": {
       "title": "The recorder database is corrupt",
-      "description": "Today's snapshot of `{db}` failed SQLite's integrity check, so the database itself is very likely corrupt. The last good snapshot ({taken}) is kept and is not overwritten while this lasts. The recorder will move the database away when it notices, usually at the nightly purge or the next restart; this integration then offers to recover it.\n\nCorruption without a crash or power loss often means failing storage, such as an SD card."
+      "description": "Today's integrity check of `{db}` failed, so the database is very likely corrupt. {kept}The recorder will move the database away when it notices, usually at the nightly purge or the next restart; this integration then offers to recover it.\n\nCorruption without a crash or power loss often means failing storage, such as an SD card."
     }
   },
   "services": {
     "take_snapshot": {
       "name": "Take snapshot",
-      "description": "Take a fresh, integrity-checked snapshot of the recorder database now, for example before an upgrade. With more than one snapshot kept, the older ones move down. Does nothing while a recovery is in progress."
+      "description": "Take a fresh, integrity-checked snapshot of the recorder database now, for example before an upgrade. With more than one snapshot kept, the older ones move down; with none kept, it only runs the integrity check. Does nothing while a recovery is in progress."
     }
   }
 }
