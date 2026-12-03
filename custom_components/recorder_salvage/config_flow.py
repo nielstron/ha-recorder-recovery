@@ -9,9 +9,22 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.recorder import get_instance
-from homeassistant.helpers.selector import TextSelector, TimeSelector
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+    TimeSelector,
+)
 
-from .const import CONF_SNAPSHOT_DIR, CONF_SNAPSHOT_TIME, DEFAULT_SNAPSHOT_TIME, DOMAIN
+from .const import (
+    CONF_SNAPSHOT_DIR,
+    CONF_SNAPSHOT_TIME,
+    CONF_SNAPSHOTS_KEPT,
+    DEFAULT_SNAPSHOT_TIME,
+    DEFAULT_SNAPSHOTS_KEPT,
+    DOMAIN,
+)
 
 
 def _schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
@@ -26,6 +39,15 @@ def _schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
                 CONF_SNAPSHOT_TIME,
                 default=defaults.get(CONF_SNAPSHOT_TIME, DEFAULT_SNAPSHOT_TIME),
             ): TimeSelector(),
+            vol.Required(
+                CONF_SNAPSHOTS_KEPT,
+                default=defaults.get(CONF_SNAPSHOTS_KEPT, DEFAULT_SNAPSHOTS_KEPT),
+            ): vol.All(
+                NumberSelector(
+                    NumberSelectorConfig(min=1, max=30, step=1, mode=NumberSelectorMode.BOX)
+                ),
+                vol.Coerce(int),
+            ),
         }
     )
 
@@ -49,7 +71,7 @@ class RecorderSalvageConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class RecorderSalvageOptionsFlow(OptionsFlow):
-    """Change the snapshot folder or time."""
+    """Change the snapshot folder, time or count."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:

@@ -62,16 +62,21 @@ def intact(con: sqlite3.Connection, schema: str = "main") -> bool:
         return False
 
 
-def take_snapshot(db: Path, target: Path) -> bool:
-    """Copy the live database to target with SQLite's online backup API.
+def snapshot_path(directory: Path, index: int) -> Path:
+    """The newest snapshot is snapshot.db, older ones snapshot.1.db, snapshot.2.db, ..."""
+    return directory / ("snapshot.db" if index == 0 else f"snapshot.{index}.db")
+
+
+def take_snapshot(db: Path, directory: Path, keep: int) -> bool:
+    """Copy the live database into directory with SQLite's online backup API.
 
     The copy is a consistent read transaction while the recorder keeps writing. It only
-    replaces the previous snapshot if it passes an integrity check, so a database that is
-    already silently corrupt never overwrites the last good snapshot. Returns whether the
-    copy was intact.
+    becomes the newest snapshot if it passes an integrity check, so a database that is
+    already silently corrupt never pushes out a good snapshot. The older snapshots move one
+    place down by renaming, up to keep in all. Returns whether the copy was intact.
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f"{target.name}.tmp")
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / "snapshot.db.tmp"
     tmp.unlink(missing_ok=True)
     src = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
     dst = sqlite3.connect(tmp)
@@ -83,11 +88,17 @@ def take_snapshot(db: Path, target: Path) -> bool:
     dst.execute("PRAGMA journal_mode=DELETE")
     ok = intact(dst)
     dst.close()
-    if ok:
-        os.replace(tmp, target)
-    else:
+    if not ok:
         tmp.unlink()
-    return ok
+        return False
+    for path in directory.glob("snapshot.*.db"):
+        if (index := path.name.split(".")[1]).isdigit() and int(index) >= keep:
+            path.unlink()
+    for index in range(keep - 1, 0, -1):
+        if (older := snapshot_path(directory, index - 1)).exists():
+            older.rename(snapshot_path(directory, index))
+    os.replace(tmp, snapshot_path(directory, 0))
+    return True
 
 
 def _schema_version(con: sqlite3.Connection, schema: str) -> int:

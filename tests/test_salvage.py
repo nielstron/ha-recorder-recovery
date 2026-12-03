@@ -50,14 +50,42 @@ def test_find_corrupt_databases(tmp_path: Path) -> None:
 def test_corrupt_live_db_never_replaces_the_snapshot(tmp_path: Path) -> None:
     db, snapshot = tmp_path / "live.db", tmp_path / "snap" / "snapshot.db"
     make_db(db)
-    assert salvage.take_snapshot(db, snapshot)
+    assert salvage.take_snapshot(db, snapshot.parent, 1)
     good = snapshot.read_bytes()
 
     clobber_index(db, "ix_t_v")
 
-    assert not salvage.take_snapshot(db, snapshot)
+    assert not salvage.take_snapshot(db, snapshot.parent, 1)
     assert snapshot.read_bytes() == good
     assert list(snapshot.parent.iterdir()) == [snapshot]
+
+
+def test_snapshots_rotate_by_rename(tmp_path: Path) -> None:
+    """keep=3 holds the three newest snapshots; lowering keep drops the oldest."""
+    db, snap = tmp_path / "live.db", tmp_path / "snap"
+    make_db(db)
+    for value in range(4):
+        con = sqlite3.connect(db)
+        con.execute("insert into t(v) values (?)", (f"generation {value}",))
+        con.commit()
+        con.close()
+        assert salvage.take_snapshot(db, snap, 3)
+
+    def newest(path: Path) -> str:
+        con = sqlite3.connect(path)
+        try:
+            return con.execute("select v from t order by id desc limit 1").fetchone()[0]
+        finally:
+            con.close()
+
+    assert sorted(p.name for p in snap.iterdir()) == ["snapshot.1.db", "snapshot.2.db", "snapshot.db"]
+    assert [newest(salvage.snapshot_path(snap, i)) for i in range(3)] == [
+        "generation 3",
+        "generation 2",
+        "generation 1",
+    ]
+    assert salvage.take_snapshot(db, snap, 1)
+    assert [p.name for p in snap.iterdir()] == ["snapshot.db"]
 
 
 MOVED = "2026-12-02T03:12:51+00:00"
@@ -94,7 +122,7 @@ def test_salvage_builds_on_the_snapshot(tmp_path: Path) -> None:
     db = tmp_path / "home-assistant_v2.db"
     snapshot = tmp_path / "snapshot.db"
     make_recorder_db(db)
-    assert salvage.take_snapshot(db, snapshot)
+    assert salvage.take_snapshot(db, snapshot.parent, 1)
 
     con = sqlite3.connect(db)
     # After the snapshot: 50 new states and an in-place last_reported update.

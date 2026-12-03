@@ -6,10 +6,11 @@ DOMAIN = "recorder_salvage"
 
 CONF_SNAPSHOT_DIR = "snapshot_dir"
 CONF_SNAPSHOT_TIME = "snapshot_time"
+CONF_SNAPSHOTS_KEPT = "snapshots_kept"
+DEFAULT_SNAPSHOTS_KEPT = 1
 # After the recorder's nightly purge (04:12), which is when HA usually finds a corrupt database.
 DEFAULT_SNAPSHOT_TIME = "04:30:00"
 
-SNAPSHOT_NAME = "snapshot.db"
 WORK_DIR = "recorder_salvage_work"
 SCAN_INTERVAL = timedelta(minutes=5)
 FIRST_SNAPSHOT_DELAY = timedelta(minutes=10)

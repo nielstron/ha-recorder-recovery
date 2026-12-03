@@ -26,6 +26,8 @@ from . import salvage
 from .const import (
     CONF_SNAPSHOT_DIR,
     CONF_SNAPSHOT_TIME,
+    CONF_SNAPSHOTS_KEPT,
+    DEFAULT_SNAPSHOTS_KEPT,
     DETECTED,
     DOMAIN,
     FIRST_SNAPSHOT_DELAY,
@@ -34,7 +36,6 @@ from .const import (
     ISSUE_SNAPSHOT_CORRUPT,
     PREPARED,
     SCAN_INTERVAL,
-    SNAPSHOT_NAME,
     SWAPPED,
     WORK_DIR,
 )
@@ -52,7 +53,8 @@ class SalvageManager:
     """State machine: normal -> detected -> prepared -> swapped -> (cleanup) normal.
 
     Stored data:
-      snapshot_taken: start time of the current snapshot (ISO) or None
+      snapshots_taken: start times (ISO) of the snapshots, newest first, aligned with
+        salvage.snapshot_path indices; None where that snapshot is missing
       ignored: move times of corrupt databases the user chose not to salvage
       incident: None or {moved, frozen_snapshot, status, summary, aside}
     """
@@ -62,7 +64,7 @@ class SalvageManager:
         self.entry = entry
         self.db = db
         self.snapshot_dir = Path(entry.options[CONF_SNAPSHOT_DIR])
-        self.snapshot = self.snapshot_dir / SNAPSHOT_NAME
+        self.keep = int(entry.options.get(CONF_SNAPSHOTS_KEPT, DEFAULT_SNAPSHOTS_KEPT))
         # Same file system as the database, so the final swap is a rename.
         self.work = Path(hass.config.path(".cache", WORK_DIR))
         self.store: Store[dict] = Store(hass, STORAGE_VERSION, DOMAIN)
@@ -75,7 +77,7 @@ class SalvageManager:
 
     async def async_start(self) -> None:
         self.data = await self.store.async_load() or {
-            "snapshot_taken": None,
+            "snapshots_taken": [],
             "ignored": [],
             "incident": None,
         }
@@ -105,7 +107,7 @@ class SalvageManager:
         entry.async_on_unload(
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, self._async_on_close)
         )
-        if self.data["snapshot_taken"] is None:
+        if not any(self.data["snapshots_taken"]):
             entry.async_on_unload(async_at_started(self.hass, self._async_schedule_first))
 
     @callback
@@ -135,17 +137,18 @@ class SalvageManager:
             # Older sets than the newest one predate the last good database; leave those to
             # the recorder's own repair issue.
             self.data["ignored"].extend(new[:-1])
+            # Keep the newest snapshot from before the move out of the rotation.
             frozen = None
-            taken = self.data["snapshot_taken"]
-            if (
-                taken
-                and self.snapshot.exists()
-                and datetime.fromisoformat(taken) < salvage.moved_at(moved)
-            ):
-                stamp = salvage.moved_at(moved).strftime("%Y%m%dT%H%M%SZ")
-                frozen = self.snapshot_dir / f"snapshot-before-{stamp}.db"
-                await self.hass.async_add_executor_job(self.snapshot.rename, frozen)
-                self.data["snapshot_taken"] = None
+            taken = self.data["snapshots_taken"]
+            for index, when in enumerate(taken):
+                path = salvage.snapshot_path(self.snapshot_dir, index)
+                if when and datetime.fromisoformat(when) < salvage.moved_at(moved):
+                    if await self.hass.async_add_executor_job(path.exists):
+                        stamp = salvage.moved_at(moved).strftime("%Y%m%dT%H%M%SZ")
+                        frozen = self.snapshot_dir / f"snapshot-before-{stamp}.db"
+                        await self.hass.async_add_executor_job(path.rename, frozen)
+                        taken[index] = None
+                        break
             _LOGGER.error(
                 "The recorder moved a corrupt database away at %s; kept snapshot: %s",
                 moved,
@@ -162,14 +165,14 @@ class SalvageManager:
             self._async_update_issues()
 
     async def async_snapshot(self) -> None:
-        """Replace the snapshot with a fresh, integrity-checked copy of the live database."""
+        """Take a fresh, integrity-checked snapshot of the live database."""
         await self.async_scan()
         async with self.lock:
             if self.incident and self.incident["status"] != SWAPPED:
                 return
             started = dt_util.utcnow()
             ok = await self.hass.async_add_executor_job(
-                salvage.take_snapshot, self.db, self.snapshot
+                salvage.take_snapshot, self.db, self.snapshot_dir, self.keep
             )
             _LOGGER.info(
                 "Snapshot of %s %s in %s",
@@ -178,7 +181,8 @@ class SalvageManager:
                 dt_util.utcnow() - started,
             )
             if ok:
-                self.data["snapshot_taken"] = started.isoformat()
+                taken = [started.isoformat(), *self.data["snapshots_taken"]]
+                self.data["snapshots_taken"] = taken[: self.keep]
                 await self.store.async_save(self.data)
                 ir.async_delete_issue(self.hass, DOMAIN, ISSUE_SNAPSHOT_CORRUPT)
             else:
@@ -191,7 +195,9 @@ class SalvageManager:
                     translation_key=ISSUE_SNAPSHOT_CORRUPT,
                     translation_placeholders={
                         "db": str(self.db),
-                        "taken": self.data["snapshot_taken"] or "never",
+                        "taken": next(
+                            (t for t in self.data["snapshots_taken"] if t), "never"
+                        ),
                     },
                 )
 

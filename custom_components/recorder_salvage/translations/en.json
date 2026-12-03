@@ -3,10 +3,14 @@
     "step": {
       "user": {
         "title": "Recorder Salvage",
-        "description": "Keeps one integrity-checked copy of the recorder database, at most a day old. If the recorder ever moves a corrupt database away, a repair lets you salvage the history from it and from the copy.\n\nThe copy is as large as the database and is rewritten every day. On an SD card, prefer a folder on another disk.",
+        "description": "Keeps an integrity-checked copy of the recorder database, taken daily. If the recorder ever moves a corrupt database away, a repair lets you recover the history from it and from the copy.\n\nEach copy is as large as the database, and the newest is rewritten every day. On an SD card, prefer a folder on another disk.",
         "data": {
           "snapshot_dir": "Snapshot folder",
-          "snapshot_time": "Daily snapshot time"
+          "snapshot_time": "Daily snapshot time",
+          "snapshots_kept": "Snapshots to keep"
+        },
+        "data_description": {
+          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes."
         }
       }
     },
@@ -20,7 +24,11 @@
       "init": {
         "data": {
           "snapshot_dir": "Snapshot folder",
-          "snapshot_time": "Daily snapshot time"
+          "snapshot_time": "Daily snapshot time",
+          "snapshots_kept": "Snapshots to keep"
+        },
+        "data_description": {
+          "snapshots_kept": "Daily snapshots kept, newest first. Older ones are renamed, not copied, so more snapshots take disk space but no extra writes."
         }
       }
     }

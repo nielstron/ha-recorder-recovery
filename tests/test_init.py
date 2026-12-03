@@ -143,7 +143,7 @@ async def test_cleanup_after_swap(
         "version": 1,
         "key": DOMAIN,
         "data": {
-            "snapshot_taken": None,
+            "snapshots_taken": [],
             "ignored": [],
             "incident": {
                 "moved": moved,
